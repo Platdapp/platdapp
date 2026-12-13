@@ -72,12 +72,31 @@ ul,ol{margin:0;padding-left:20px}li{margin:3px 0}
 .card h2{display:flex;gap:10px;align-items:center;font-size:1.3rem}
 .ico{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:color-mix(in srgb,var(--c,var(--accent)) 20%,var(--surface));font-size:1.25rem}
 .tag{background:color-mix(in srgb,var(--c,var(--accent)) 16%,var(--surface))}
+.gate{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px}
+.gate h2{font:700 1.2rem "Bricolage Grotesque",sans-serif;margin:0 0 8px}
+.gate input{width:100%;padding:11px 14px;margin:6px 0;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+.gate .btns{margin-top:8px}
+.bar2{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:14px;color:var(--muted);font-size:.9rem;word-break:break-all}
+.bar2 button{padding:5px 12px;border-color:var(--line);color:var(--ink)}
+.form label{display:block;font-weight:600;margin:12px 0 4px}
+.form input:not([type=checkbox]),.form textarea{width:100%;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-weight:400}
+.form .chk{font-weight:500;margin-top:16px}
 </style>
 </head>
 <body>
 <main>
   <header class="hero"><div class="shelf" aria-hidden="true">🍅 🧄 🌿 🍋 🫒</div><h1>Platd</h1>
   <p class="sub">Paste a cooking video, a recipe link or a caption. Platd turns it into a recipe card.</p></header>
+  <section id="gate" class="gate" hidden>
+    <h2>Sign in to keep your recipes</h2>
+    <input id="em" type="email" autocomplete="email" placeholder="Email" aria-label="Email">
+    <input id="pw" type="password" autocomplete="current-password" placeholder="Password (6 or more characters)" aria-label="Password">
+    <div class="btns"><button class="go" id="si">Sign in</button><button id="su">Create account</button></div>
+    <p id="gateMsg" role="alert"></p>
+  </section>
+  <section id="shared" hidden></section>
+  <div id="app" hidden>
+  <div class="bar2"><span id="who"></span><span><button id="exp">Export</button> <button id="out">Sign out</button></span></div>
 
   <div class="slot">
     <textarea id="in" aria-label="Paste a recipe link, video or caption" placeholder="Paste a link, or the recipe text from the caption"></textarea>
@@ -94,8 +113,9 @@ ul,ol{margin:0;padding-left:20px}li{margin:3px 0}
   <input class="find" id="find" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes">
   <div class="tags" id="tags"></div>
   <div class="list" id="list"></div>
-</main>
+</div></main>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
 <script>
 let items=[],tag='',q='',coll=null,busy=false,sample=null;
 const $=id=>document.getElementById(id);
@@ -119,7 +139,7 @@ async function add(file){
   let r;
   try{
     if(!text)throw{code:'nophoto'};
-    const res=await fetch('/api/recipe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:text})});
+    const res=await fetch('/api/recipe',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(await sb.auth.getSession()).data.session.access_token},body:JSON.stringify({input:text})});
     if(!res.ok)throw{code:'api'};
     r=await res.json();
   }catch(e){
@@ -135,12 +155,14 @@ async function add(file){
   busy=false;$('add').disabled=false;$('add').textContent='Save recipe';render();
 }
 async function save(it){
-  if(coll){try{await coll.add(it);return}catch(e){}}
-  it.id='l'+it.at;items.unshift(it);lsSave();
+  const {data,error}=await sb.from('recipes').insert({data:it}).select().single();
+  if(error){say('Couldn\u2019t save: '+error.message);return}
+  items.unshift(rowToItem(data));
 }
 async function remove(it){
-  if(coll&&!String(it.id).startsWith('l')){try{await coll.doc(it.id).delete()}catch(e){}}
-  else{items=items.filter(x=>x!==it);lsSave();render()}
+  const {error}=await sb.from('recipes').delete().eq('id',it.id);
+  if(error){say('Couldn\u2019t remove: '+error.message);return}
+  items=items.filter(x=>x!==it);render();
 }
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
 function list(tagName,rows){const l=el(tagName);rows.forEach(r=>l.append(el('li','',r)));return l}
@@ -171,6 +193,9 @@ function card(it){
   let armed=false;const d=el('button','del','Remove');
   d.onclick=()=>{if(!armed){armed=true;d.textContent='Remove for good?';setTimeout(()=>{armed=false;d.textContent='Remove'},3000)}else remove(it)};
   meta.append(d);c.append(meta);
+  const eb=el('button','cook own','Edit');eb.onclick=()=>editor(it);
+  const sh=el('button','cook own','Share');sh.onclick=()=>share(it);
+  meta.insertBefore(eb,d);meta.insertBefore(sh,d);
   const ing=arr(it.ingredients),st=arr(it.steps);
   if(ing.length||st.length){
     const det=el('details');det.append(el('summary','','Ingredients and steps'));
@@ -222,7 +247,94 @@ $('find').oninput=e=>{q=e.target.value;render()};
 $('in').onkeydown=e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))add()};
 $('photo').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)add(f)};
 
-items=lsLoad();render();
+let sb=null,me=null;
+const rowToItem=r=>({...r.data,id:r.id,pub:r.is_public});
+async function persist(it){
+  const {id,pub,...data}=it;
+  const {error}=await sb.from('recipes').update({data,is_public:!!pub}).eq('id',id);
+  if(error)say('Couldn\u2019t save changes: '+error.message);
+}
+async function load(){
+  const {data,error}=await sb.from('recipes').select('*').order('created_at',{ascending:false});
+  if(error){say('Couldn\u2019t load your recipes: '+error.message);return}
+  items=data.map(rowToItem);render();
+}
+function ui(){
+  $('gate').hidden=!!me;$('app').hidden=!me;
+  if(me){$('who').textContent=me.email||'';load()}else{items=[];render()}
+}
+async function boot(){
+  let cfg={};
+  try{cfg=await (await fetch('/api/config')).json()}catch(e){}
+  if(!cfg.url||!cfg.anonKey){$('gate').hidden=false;$('gateMsg').textContent='Platd isn\u2019t connected to its database yet. Add the Supabase settings in Vercel.';return}
+  sb=supabase.createClient(cfg.url,cfg.anonKey);
+  const rid=new URLSearchParams(location.search).get('r');
+  if(rid)return showShared(rid);
+  const {data}=await sb.auth.getSession();me=(data.session&&data.session.user)||null;ui();
+  sb.auth.onAuthStateChange((ev,sess)=>{const u=(sess&&sess.user)||null;if((u&&u.id)!==(me&&me.id)){me=u;ui()}});
+}
+async function authGo(up){
+  const email=$('em').value.trim(),password=$('pw').value;
+  if(!email||password.length<6){$('gateMsg').textContent='Enter your email and a password of at least 6 characters.';return}
+  $('gateMsg').textContent='One moment…';
+  const r=up?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
+  if(r.error){$('gateMsg').textContent=r.error.message;return}
+  $('gateMsg').textContent=(up&&!r.data.session)?'Check your email to confirm your account, then sign in.':'';
+}
+$('si').onclick=()=>sb&&authGo(false);
+$('su').onclick=()=>sb&&authGo(true);
+$('out').onclick=()=>sb&&sb.auth.signOut();
+$('exp').onclick=()=>{
+  const out=items.map(({id,pub,...r})=>r);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));
+  a.download='platd-recipes.json';a.click();
+};
+async function share(it){
+  if(!it.pub){it.pub=true;await persist(it);render()}
+  const url=location.origin+'/?r='+it.id;
+  try{if(navigator.share){await navigator.share({title:it.title,url});return}}catch(e){if(e&&e.name==='AbortError')return}
+  try{await navigator.clipboard.writeText(url);say('Link copied. Anyone with it can view this recipe.')}catch(e){say('Share this link: '+url)}
+}
+async function showShared(id){
+  $('app').hidden=true;$('gate').hidden=true;
+  const {data}=await sb.from('recipes').select('*').eq('id',id).eq('is_public',true).maybeSingle();
+  const box=$('shared');box.hidden=false;
+  if(!data){box.replaceChildren(el('p','empty','This recipe isn\u2019t shared, or it no longer exists.'));return}
+  const c=card(rowToItem(data));
+  c.querySelectorAll('.del,.own').forEach(b=>b.remove());
+  const dt=c.querySelector('details');if(dt)dt.open=true;
+  const a=el('a','src','Keep your own recipes with Platd');a.href='/';
+  box.replaceChildren(c,el('p'),a);
+}
+function editor(it){
+  const back=document.activeElement,F={};
+  const ov=el('div','ov form');ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label','Edit recipe');
+  document.body.style.overflow='hidden';
+  const close=()=>{ov.remove();document.body.style.overflow='';if(back&&back.focus)back.focus()};
+  const top=el('div','ov-top');top.append(el('strong','','Edit recipe'));
+  const body=el('div','ov-body');
+  const mk=(k,label,val,rows)=>{const l=el('label','',label),i=el(rows?'textarea':'input');if(rows)i.rows=rows;i.value=val||'';F[k]=i;l.append(i);body.append(l)};
+  mk('title','Title',it.title);mk('summary','Summary',it.summary);mk('time','Time',it.time);mk('servings','Servings',it.servings);
+  mk('tags','Tags, separated by commas',arr(it.tags).join(', '));
+  mk('ingredients','Ingredients, one per line',arr(it.ingredients).join('\n'),8);
+  mk('steps','Steps, one per line',arr(it.steps).join('\n'),8);
+  const pl=el('label','chk'),pc=el('input');pc.type='checkbox';pc.checked=!!it.pub;
+  pl.append(pc,document.createTextNode(' Anyone with the link can view this recipe'));body.append(pl);
+  const nav=el('div','ov-nav'),cx=el('button','','Cancel'),sv=el('button','next','Save');
+  cx.onclick=close;
+  sv.onclick=async()=>{
+    const L=x=>x.split('\n').map(y=>y.trim()).filter(Boolean);
+    Object.assign(it,{title:F.title.value.trim()||'Untitled recipe',summary:F.summary.value.trim(),time:F.time.value.trim(),servings:F.servings.value.trim(),
+      tags:F.tags.value.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean).slice(0,8),ingredients:L(F.ingredients.value),steps:L(F.steps.value),pub:pc.checked});
+    it.complete=!!(it.ingredients.length||it.steps.length);
+    sv.disabled=true;await persist(it);close();render();
+  };
+  nav.append(cx,sv);ov.append(top,body,nav);
+  ov.onkeydown=e=>{if(e.key==='Escape')close()};
+  document.body.append(ov);F.title.focus();
+}
+boot();
 </script>
 </body>
 </html>
