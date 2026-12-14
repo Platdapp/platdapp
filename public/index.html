@@ -81,6 +81,26 @@ ul,ol{margin:0;padding-left:20px}li{margin:3px 0}
 .form label{display:block;font-weight:600;margin:12px 0 4px}
 .form input:not([type=checkbox]),.form textarea{width:100%;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-weight:400}
 .form .chk{font-weight:500;margin-top:16px}
+body{padding-bottom:92px}
+#nav{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;justify-content:space-around;align-items:center;background:var(--hero);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
+#nav[hidden],#toast[hidden]{display:none}
+#nav button{border:0;background:transparent;color:var(--hero-ink);opacity:.75;font-size:.85rem;padding:8px 16px}
+#nav button[aria-current="page"]{opacity:1;color:#f6dc58}
+#nav .mk{background:#f6dc58;color:#1f4d2b;opacity:1;border-radius:50%;width:54px;height:54px;font-size:1.8rem;font-weight:800;margin-top:-20px;box-shadow:0 3px 10px #0006;padding:0}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:100px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:60;max-width:90%}
+.sect{font:800 1.6rem "Bricolage Grotesque",sans-serif;margin:6px 0 14px}
+.post img.cover{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;margin-bottom:10px;display:block}
+.pauthor{display:flex;gap:8px;align-items:center;font-weight:600;margin-bottom:10px;background:none;border:0;padding:0;color:var(--ink)}
+.av{width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:700;flex:none}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.acts button{border-color:var(--line);color:var(--ink);padding:6px 12px}
+.acts button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.phead{text-align:center;padding:6px 0 16px}
+.phead .av{width:88px;height:88px;font-size:2rem;margin:0 auto 8px}
+.stats{display:flex;justify-content:center;gap:24px;margin:12px 0}.stats b{display:block;font-size:1.2rem}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tile{aspect-ratio:1;border-radius:10px;border:0;overflow:hidden;padding:6px;background:var(--surface);display:grid;place-items:center;font-size:.85rem;color:var(--ink)}
+.tile img{width:100%;height:100%;object-fit:cover;margin:-6px}
 </style>
 </head>
 <body>
@@ -95,6 +115,7 @@ ul,ol{margin:0;padding-left:20px}li{margin:3px 0}
     <p id="gateMsg" role="alert"></p>
   </section>
   <section id="shared" hidden></section>
+  <section id="social" hidden></section>
   <div id="app" hidden>
   <div class="bar2"><span id="who"></span><span><button id="exp">Export</button> <button id="out">Sign out</button></span></div>
 
@@ -115,6 +136,8 @@ ul,ol{margin:0;padding-left:20px}li{margin:3px 0}
   <div class="list" id="list"></div>
 </div></main>
 
+<nav id="nav" hidden aria-label="Main"><button data-v="home">Home</button><button data-v="discover">Discover</button><button data-v="create" class="mk" aria-label="Create: add a recipe">+</button><button data-v="profile">Profile</button></nav>
+<div id="toast" role="status" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
 <script>
 let items=[],tag='',q='',coll=null,busy=false,sample=null;
@@ -196,6 +219,7 @@ function card(it){
   const eb=el('button','cook own','Edit');eb.onclick=()=>editor(it);
   const sh=el('button','cook own','Share');sh.onclick=()=>share(it);
   meta.insertBefore(eb,d);meta.insertBefore(sh,d);
+  const pb=el('button','cook own',myPosts[it.id]?'Published':'Publish');pb.onclick=()=>publish(it);meta.insertBefore(pb,d);
   const ing=arr(it.ingredients),st=arr(it.steps);
   if(ing.length||st.length){
     const det=el('details');det.append(el('summary','','Ingredients and steps'));
@@ -259,9 +283,10 @@ async function load(){
   if(error){say('Couldn\u2019t load your recipes: '+error.message);return}
   items=data.map(rowToItem);render();
 }
-function ui(){
-  $('gate').hidden=!!me;$('app').hidden=!me;
-  if(me){$('who').textContent=me.email||'';load()}else{items=[];render()}
+async function ui(){
+  $('gate').hidden=!!me;$('nav').hidden=!me;$('social').hidden=true;
+  if(me){$('who').textContent=me.email||'';await ensureProfile();await loadMyPosts();await load();go('home')}
+  else{$('app').hidden=true;items=[];prof=null;myPosts={};render()}
 }
 async function boot(){
   let cfg={};
@@ -298,7 +323,7 @@ async function share(it){
 }
 async function showShared(id){
   $('app').hidden=true;$('gate').hidden=true;
-  const {data}=await sb.from('recipes').select('*').eq('id',id).eq('is_public',true).maybeSingle();
+  const {data}=await sb.rpc('get_shared_recipe',{rid:id});
   const box=$('shared');box.hidden=false;
   if(!data){box.replaceChildren(el('p','empty','This recipe isn\u2019t shared, or it no longer exists.'));return}
   const c=card(rowToItem(data));
@@ -334,6 +359,204 @@ function editor(it){
   ov.onkeydown=e=>{if(e.key==='Escape')close()};
   document.body.append(ov);F.title.focus();
 }
+let prof=null,myPosts={};
+const CATS=['dinner','breakfast','lunch','dessert','snack','drinks','baking','vegetarian','other'];
+const SBQ='id,author_id,recipe_id,recipe,caption,cover_url,hashtags,category,visibility,like_count,repost_count,created_at,profiles(username,display_name,avatar_url)';
+function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>{t.hidden=true},3500)}
+function av(pr){if(pr&&pr.avatar_url){const i=el('img','av');i.src=pr.avatar_url;i.alt='';return i}return el('span','av',String(((pr&&(pr.display_name||pr.username))||'?')[0]).toUpperCase())}
+async function upImg(file,bucket,max){
+  const bm=await createImageBitmap(file),k=Math.min(1,max/Math.max(bm.width,bm.height));
+  const cv=document.createElement('canvas');cv.width=Math.round(bm.width*k);cv.height=Math.round(bm.height*k);
+  cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.82));
+  const path=me.id+'/'+crypto.randomUUID()+'.jpg';
+  const {error}=await sb.storage.from(bucket).upload(path,blob,{contentType:'image/jpeg'});
+  if(error)throw error;
+  return sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+}
+function modal(title,fields,onSave,label,extra){
+  const back=document.activeElement,F={};
+  const ov=el('div','ov form');ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',title);
+  document.body.style.overflow='hidden';
+  const close=()=>{ov.remove();document.body.style.overflow='';if(back&&back.focus)back.focus()};
+  const top=el('div','ov-top');top.append(el('strong','',title));
+  const body=el('div','ov-body');
+  fields.forEach(([k,lab,type,val,opts])=>{
+    const l=el('label','',lab);let i;
+    if(type==='select'){i=el('select');opts.forEach(o=>{const op=el('option','',o);op.value=o;i.append(op)});i.value=val||opts[0]}
+    else if(type==='area'){i=el('textarea');i.rows=4;i.value=val||''}
+    else if(type==='check'){i=el('input');i.type='checkbox';i.checked=!!val;l.className='chk'}
+    else if(type==='file'){i=el('input');i.type='file';i.accept='image/*'}
+    else{i=el('input');i.value=val||''}
+    F[k]=i;l.append(i);body.append(l);
+  });
+  const msg=el('p','err');body.append(msg);
+  const nav=el('div','ov-nav'),sv=el('button','next',label||'Save');
+  if(!(extra&&extra.noCancel)){const cx=el('button','','Cancel');cx.onclick=close;nav.append(cx)}
+  if(extra&&extra.danger){const dg=el('button','',extra.danger[0]);dg.onclick=async()=>{await extra.danger[1]();close()};nav.append(dg)}
+  sv.onclick=async()=>{sv.disabled=true;msg.textContent='';try{await onSave(F);close()}catch(e){msg.textContent=e.message||String(e);sv.disabled=false}};
+  nav.append(sv);ov.append(top,body,nav);document.body.append(ov);
+  const f=Object.values(F)[0];if(f)f.focus();
+}
+async function ensureProfile(){
+  const {data,error}=await sb.from('profiles').select('*').eq('id',me.id).maybeSingle();
+  if(error){toast('Social setup is missing: '+error.message);prof={username:''};return}
+  if(data){prof=data;return}
+  await new Promise(res=>modal('Choose your username',[['u','Username (3 to 20 letters, numbers or underscores)','text',''],['n','Display name','text','']],async F=>{
+    const u=F.u.value.trim().toLowerCase();
+    if(!/^[a-z0-9_]{3,20}$/.test(u))throw new Error('Use 3 to 20 letters, numbers or underscores.');
+    const {data:row,error:e}=await sb.from('profiles').insert({id:me.id,username:u,display_name:F.n.value.trim()||u}).select().single();
+    if(e)throw new Error(e.code==='23505'?'That username is taken.':e.message);
+    prof=row;res();
+  },'Continue',{noCancel:true}));
+}
+async function loadMyPosts(){
+  const {data}=await sb.from('posts').select('id,recipe_id,caption,hashtags,category,visibility').eq('author_id',me.id);
+  myPosts={};(data||[]).forEach(p=>{if(p.recipe_id)myPosts[p.recipe_id]=p});
+}
+function go(v,arg){
+  $('app').hidden=v!=='home';$('social').hidden=v==='home';
+  document.querySelectorAll('#nav button').forEach(b=>b.removeAttribute('aria-current'));
+  const cur=v==='profile'?((!arg||arg===prof.username)?'profile':null):v;
+  const nb=cur&&document.querySelector('#nav [data-v="'+cur+'"]');if(nb)nb.setAttribute('aria-current','page');
+  window.scrollTo(0,0);
+  if(v==='discover')discover();else if(v==='profile')profile(arg);
+}
+async function discover(){
+  const s=$('social'),list=el('div','list'),more=el('button','','Load more');
+  s.replaceChildren(el('h2','sect','Discover'),list);
+  let cursor=null;
+  const page=async()=>{
+    let q=sb.from('posts').select(SBQ).eq('visibility','public').order('created_at',{ascending:false}).limit(10);
+    if(cursor)q=q.lt('created_at',cursor);
+    const {data,error}=await q;
+    if(error){toast(error.message);return}
+    await addPosts(list,data);
+    if(data.length===10){cursor=data[9].created_at;list.after(more)}else more.remove();
+  };
+  more.onclick=page;await page();
+}
+async function addPosts(list,rows){
+  if(!rows.length){if(!list.children.length)list.append(el('p','empty','Nothing here yet. Publish a recipe from Home to start the feed.'));return}
+  const ids=rows.map(r=>r.id);
+  const res=await Promise.all(['likes','favorites','reposts'].map(t=>sb.from(t).select('post_id').eq('user_id',me.id).in('post_id',ids)));
+  const [L,Fv,R]=res.map(x=>new Set((x.data||[]).map(y=>y.post_id)));
+  rows.forEach(p=>list.append(postCard(p,{l:L.has(p.id),f:Fv.has(p.id),r:R.has(p.id)})));
+}
+function toggler(acts,label,name,on,table,p,countKey,disabled){
+  const b=el('button','');b.setAttribute('aria-label',name);b.setAttribute('aria-pressed',on);b.disabled=!!disabled;
+  const draw=()=>{b.textContent=label+(countKey?' '+(p[countKey]||0):'')};draw();
+  b.onclick=async()=>{
+    b.disabled=true;
+    const {error}=on?await sb.from(table).delete().eq('post_id',p.id).eq('user_id',me.id):await sb.from(table).insert({post_id:p.id,user_id:me.id});
+    if(error)toast(error.message);
+    else{on=!on;if(countKey)p[countKey]=Math.max(0,(p[countKey]||0)+(on?1:-1));b.setAttribute('aria-pressed',on);draw()}
+    b.disabled=false;
+  };
+  acts.append(b);
+}
+function postCard(p,st){
+  const pr=p.profiles||{},mine=p.author_id===me.id;
+  const c=card({...p.recipe,id:p.id});c.classList.add('post');
+  c.querySelectorAll('.del,.own').forEach(b=>b.remove());
+  const head=el('button','pauthor');head.append(av(pr),document.createTextNode(pr.display_name||pr.username||'Cook'));
+  head.onclick=()=>go('profile',pr.username);
+  const top=[head];
+  if(p.cover_url){const im=el('img','cover');im.src=p.cover_url;im.alt=(p.recipe&&p.recipe.title)||'Recipe photo';im.loading='lazy';top.push(im)}
+  c.prepend(...top);
+  const note=[p.caption,arr(p.hashtags).map(t=>'#'+t).join(' ')].filter(Boolean);
+  if(note.length)c.querySelector('h2').after(...note.map(x=>el('p','',x)));
+  const acts=el('div','acts');
+  toggler(acts,'\u2665','Like',st.l,'likes',p,'like_count',false);
+  toggler(acts,'\u2606 Save','Save',st.f,'favorites',p,null,false);
+  toggler(acts,'\u21bb','Repost',st.r,'reposts',p,'repost_count',mine||p.visibility!=='public');
+  c.append(acts);return c;
+}
+async function openPost(p){
+  const ov=el('div','ov');ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label','Recipe');
+  document.body.style.overflow='hidden';
+  const close=()=>{ov.remove();document.body.style.overflow=''};
+  const top=el('div','ov-top');top.append(el('strong','',(p.recipe&&p.recipe.title)||'Recipe'));
+  const x=el('button','','Close');x.onclick=close;top.append(x);
+  const body=el('div','ov-body');ov.append(top,body);ov.onkeydown=e=>{if(e.key==='Escape')close()};
+  document.body.append(ov);x.focus();await addPosts(body,[p]);
+}
+async function profile(username){
+  const s=$('social');s.replaceChildren(el('p','empty','Loading\u2026'));
+  const {data:pr}=await sb.from('profiles').select('*').eq('username',username||prof.username).maybeSingle();
+  if(!pr){s.replaceChildren(el('p','empty','No cook with that username.'));return}
+  const own=pr.id===me.id;let fs=null;
+  if(own)prof=pr;
+  else{const {data}=await sb.from('follows').select('status').eq('follower_id',me.id).eq('followee_id',pr.id).maybeSingle();fs=data&&data.status}
+  const head=el('div','phead');
+  head.append(av(pr),el('h2','',pr.display_name||pr.username),el('p','hint','@'+pr.username+(pr.is_private?' \u00b7 Private':'')));
+  if(pr.bio)head.append(el('p','',pr.bio));
+  const st=el('div','stats');
+  [['posts_count','recipes'],['followers_count','followers'],['following_count','following']].forEach(([k,l])=>{const d=el('div');d.append(el('b','',String(pr[k]||0)),l);st.append(d)});
+  const act=el('button','go');
+  if(own){act.textContent='Edit profile';act.onclick=()=>editProfile(pr)}
+  else{
+    act.textContent=fs==='accepted'?'Following':fs==='pending'?'Requested':'Follow';
+    act.onclick=async()=>{act.disabled=true;
+      const {error}=fs?await sb.from('follows').delete().eq('follower_id',me.id).eq('followee_id',pr.id):await sb.from('follows').insert({follower_id:me.id,followee_id:pr.id});
+      if(error)toast(error.message);profile(pr.username)};
+  }
+  head.append(st,act);s.replaceChildren(head);
+  if(own){
+    const {data:rq}=await sb.from('follows').select('follower_id,profiles!follows_follower_id_fkey(username)').eq('followee_id',me.id).eq('status','pending');
+    if(rq&&rq.length){
+      const box=el('div','card');box.append(el('h3','','Follow requests'));
+      rq.forEach(r=>{const row=el('div','meta');row.append(el('span','','@'+r.profiles.username));
+        [['Approve',true],['Decline',false]].forEach(([t,ok])=>{const b=el('button','cook',t);b.onclick=async()=>{await sb.rpc('respond_follow',{follower:r.follower_id,approve:ok});profile(pr.username)};row.append(b)});
+        box.append(row)});
+      s.append(box);
+    }
+  }
+  if(pr.is_private&&!own&&fs!=='accepted'){s.append(el('p','empty','This account is private. Follow to see their recipes.'));return}
+  const kinds=[['posts','Recipes'],['reposts','Reposts']].concat(own?[['favorites','Saved']]:[]);
+  const tabs=el('div','tags'),grid=el('div','grid');
+  const fill=async k=>{
+    [...tabs.children].forEach((b,i)=>b.setAttribute('aria-pressed',kinds[i][0]===k));
+    let rows;
+    if(k==='posts'){const {data}=await sb.from('posts').select(SBQ).eq('author_id',pr.id).order('created_at',{ascending:false}).limit(60);rows=data||[]}
+    else{const {data}=await sb.from(k).select('posts('+SBQ+')').eq('user_id',pr.id).order('created_at',{ascending:false}).limit(60);rows=(data||[]).map(x=>x.posts).filter(Boolean)}
+    grid.replaceChildren();
+    if(!rows.length)grid.append(el('p','empty','Nothing here yet.'));
+    rows.forEach(p=>{const t=el('button','tile');
+      if(p.cover_url){const im=el('img');im.src=p.cover_url;im.alt=(p.recipe&&p.recipe.title)||'';im.loading='lazy';t.append(im)}
+      else t.textContent=(p.recipe&&p.recipe.title)||'Recipe';
+      t.onclick=()=>openPost(p);grid.append(t)});
+  };
+  kinds.forEach(([k,l])=>{const b=el('button','',l);b.onclick=()=>fill(k);tabs.append(b)});
+  s.append(tabs,grid);fill('posts');
+}
+function editProfile(pr){
+  modal('Edit profile',[['n','Display name','text',pr.display_name],['b','Bio (200 characters)','area',pr.bio],['p','Private account: people must request to follow','check',pr.is_private],['a','Profile picture','file']],async F=>{
+    const upd={display_name:F.n.value.trim()||pr.username,bio:F.b.value.trim().slice(0,200),is_private:F.p.checked};
+    if(F.a.files[0])upd.avatar_url=await upImg(F.a.files[0],'avatars',400);
+    const {data,error}=await sb.from('profiles').update(upd).eq('id',me.id).select().single();
+    if(error)throw error;prof=data;profile(pr.username);
+  });
+}
+function publish(it){
+  if(!arr(it.ingredients).length&&!arr(it.steps).length){toast('Add ingredients or steps first. Tap Edit on the recipe.');return}
+  const ex=myPosts[it.id];
+  modal(ex?'Update your post':'Publish to Platd',[
+    ['c','Caption','area',ex&&ex.caption],
+    ['h','Hashtags, up to 5 (like dinner mealprep)','text',ex?arr(ex.hashtags).join(' '):''],
+    ['g','Category','select',ex&&ex.category,CATS],
+    ['v','Who can see it','select',ex&&ex.visibility,['public','followers']],
+    ['f','Cover photo','file']],async F=>{
+    const tags=[...new Set(F.h.value.toLowerCase().replace(/#/g,' ').split(/[\s,]+/).filter(t=>/^[a-z0-9]{2,30}$/.test(t)))].slice(0,5);
+    const snap={title:it.title,summary:it.summary,time:it.time,servings:it.servings,cuisine:it.cuisine,tags:arr(it.tags),ingredients:arr(it.ingredients),steps:arr(it.steps),complete:true};
+    const row={caption:F.c.value.trim().slice(0,500),hashtags:tags,category:F.g.value,visibility:F.v.value,recipe:snap};
+    if(F.f.files[0])row.cover_url=await upImg(F.f.files[0],'covers',1200);
+    const {error}=ex?await sb.from('posts').update(row).eq('id',ex.id):await sb.from('posts').insert({...row,author_id:me.id,recipe_id:it.id});
+    if(error)throw error;
+    await loadMyPosts();render();toast(ex?'Post updated':'Published to Platd');
+  },ex?'Save':'Publish',ex?{danger:['Unpublish',async()=>{await sb.from('posts').delete().eq('id',ex.id);await loadMyPosts();render();toast('Unpublished. Your private recipe is untouched.')}]}:null);
+}
+$('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;const v=b.dataset.v;if(v==='create'){go('home');$('in').focus()}else go(v)};
 boot();
 </script>
 </body>
