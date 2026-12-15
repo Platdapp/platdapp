@@ -1,6 +1,6 @@
 // Vercel serverless function: POST /api/recipe  { "input": "<link or pasted text>" }
 // Fetches the page, pulls out the recipe material, and asks Claude for a structured card.
-const MODEL = 'claude-sonnet-5-5';
+const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
 
 const PROMPT = `You turn cooking content into a recipe card. The material below is either text fetched from a recipe page or video page (possibly with its description or transcript), or text the person pasted. Reply with JSON only, no markdown: {"notRecipe":false,"title":"","summary":"one appetizing sentence","time":"like 30 min, or empty","servings":"or empty","cuisine":"or empty","tags":["2 to 5 lowercase tags"],"ingredients":["quantity and item"],"steps":["short imperative step"],"complete":true}. Use only what the material contains: never invent ingredients or steps. Set complete to false if the material has no real ingredients or steps. If it is not about food, return {"notRecipe":true}. Material:\n`;
 
@@ -60,11 +60,11 @@ module.exports = async (req, res) => {
       const u = new URL(input);
       if (isBlocked(u.hostname)) return res.status(400).json({ error: 'That address is not allowed' });
       const page = await fetch(u, {
-        headers: { 'user-agent': 'Mozilla/5.0 (compatible; Platd/1.0)', 'accept-language': 'en' },
+        headers: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1', accept: 'text/html,application/xhtml+xml', 'accept-language': 'en-US,en;q=0.9' },
         redirect: 'follow',
         signal: AbortSignal.timeout(8000),
       });
-      if (!page.ok) throw new Error('Page returned ' + page.status);
+      if (!page.ok) throw new Error([401, 403, 429].includes(page.status) ? 'That site blocks automated readers.' : 'That page returned error ' + page.status + '.');
       const html = (await page.text()).slice(0, 1500000);
       material = 'Source: ' + input + '\n' + summarize(html);
       console.log('fetched', u.hostname, html.length, 'chars of page');
@@ -82,9 +82,11 @@ module.exports = async (req, res) => {
     const data = await r.json();
     if (!r.ok) throw new Error((data.error && data.error.message) || 'Claude API error');
     const out = (data.content && data.content[0] && data.content[0].text) || '';
-    return res.status(200).json(JSON.parse(out.replace(/```json|```/g, '').trim()));
+    const found = out.match(/\{[\s\S]*\}/);
+    return res.status(200).json(JSON.parse(found ? found[0] : out));
   } catch (e) {
-    console.error('recipe error:', e.message);
-    return res.status(502).json({ error: String(e.message || e) });
+    const msg = e.name === 'TimeoutError' ? 'That site took too long to answer.' : e instanceof SyntaxError ? 'Could not find a recipe on that page.' : String(e.message || e);
+    console.error('recipe error:', msg);
+    return res.status(502).json({ error: msg });
   }
 };
