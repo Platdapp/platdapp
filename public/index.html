@@ -163,11 +163,11 @@ async function add(file){
   try{
     if(!text)throw{code:'nophoto'};
     const res=await fetch('/api/recipe',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(await sb.auth.getSession()).data.session.access_token},body:JSON.stringify({input:text})});
-    if(!res.ok)throw{code:'api'};
+    if(!res.ok){let m='';try{m=(await res.json()).error||''}catch(x){}throw{code:'api',msg:m}}
     r=await res.json();
   }catch(e){
     r=text?fallback(text):null;
-    say(r?'Couldn\u2019t read that right now, so it was saved as a plain entry. Paste the recipe text to fill it in.':'Screenshots aren\u2019t supported yet. Paste the recipe text instead.');
+    say(r?'Saved as a plain entry. '+((e&&e.msg)||'Couldn\u2019t read that link.')+' Paste the recipe text to fill it in.':'Screenshots aren\u2019t supported yet. Paste the recipe text instead.');
   }
   if(r&&r.notRecipe){say('That doesn\u2019t look like a recipe. Try a cooking link or caption.');r=null}
   if(r){
