@@ -361,8 +361,8 @@ function editor(it){
 }
 let prof=null,myPosts={};
 const CATS=['dinner','breakfast','lunch','dessert','snack','drinks','baking','vegetarian','other'];
-const SBQ='id,author_id,recipe_id,recipe,caption,cover_url,hashtags,category,visibility,like_count,repost_count,created_at,profiles(username,display_name,avatar_url)';
-function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>{t.hidden=true},3500)}
+const SBQ='id,author_id,recipe_id,recipe,caption,cover_url,hashtags,category,visibility,like_count,repost_count,created_at,profiles!posts_author_id_fkey(username,display_name,avatar_url)';
+function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>{t.hidden=true},8000)}
 function av(pr){if(pr&&pr.avatar_url){const i=el('img','av');i.src=pr.avatar_url;i.alt='';return i}return el('span','av',String(((pr&&(pr.display_name||pr.username))||'?')[0]).toUpperCase())}
 async function upImg(file,bucket,max){
   const bm=await createImageBitmap(file),k=Math.min(1,max/Math.max(bm.width,bm.height));
@@ -430,7 +430,7 @@ async function discover(){
     let q=sb.from('posts').select(SBQ).eq('visibility','public').order('created_at',{ascending:false}).limit(10);
     if(cursor)q=q.lt('created_at',cursor);
     const {data,error}=await q;
-    if(error){toast(error.message);return}
+    if(error){toast(error.message);list.append(el('p','empty','Could not load posts: '+error.message));return}
     await addPosts(list,data);
     if(data.length===10){cursor=data[9].created_at;list.after(more)}else more.remove();
   };
@@ -518,8 +518,8 @@ async function profile(username){
   const fill=async k=>{
     [...tabs.children].forEach((b,i)=>b.setAttribute('aria-pressed',kinds[i][0]===k));
     let rows;
-    if(k==='posts'){const {data}=await sb.from('posts').select(SBQ).eq('author_id',pr.id).order('created_at',{ascending:false}).limit(60);rows=data||[]}
-    else{const {data}=await sb.from(k).select('posts('+SBQ+')').eq('user_id',pr.id).order('created_at',{ascending:false}).limit(60);rows=(data||[]).map(x=>x.posts).filter(Boolean)}
+    if(k==='posts'){const {data,error}=await sb.from('posts').select(SBQ).eq('author_id',pr.id).order('created_at',{ascending:false}).limit(60);rows=data||[];if(error)toast(error.message)}
+    else{const {data,error}=await sb.from(k).select('posts('+SBQ+')').eq('user_id',pr.id).order('created_at',{ascending:false}).limit(60);rows=(data||[]).map(x=>x.posts).filter(Boolean);if(error)toast(error.message)}
     grid.replaceChildren();
     if(!rows.length)grid.append(el('p','empty','Nothing here yet.'));
     rows.forEach(p=>{const t=el('button','tile');
